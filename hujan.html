@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Rainbow Cloth Slicer Fix</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; touch-action: none; }
+        canvas { display: block; }
+    </style>
+</head>
+<body>
+<script type="importmap">
+    {
+        "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" }
+    }
+</script>
+<script type="module">
+    import * as THREE from 'three';
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    document.body.appendChild(renderer.domElement);
+
+    camera.position.z = 5;
+    scene.add(new THREE.AmbientLight(0xffffff, 0.8));
+
+    // --- CONFIG ---
+    const rows = 25; 
+    const cols = 25;
+    const spacing = 0.15;
+    const particles = [];
+    let constraints = [];
+
+    // Buat Partikel (Titik-titik kain)
+    for (let y = 0; y <= rows; y++) {
+        for (let x = 0; x <= cols; x++) {
+            particles.push({
+                pos: new THREE.Vector3((x - cols/2) * spacing, (rows/2 - y) * spacing, 0),
+                oldPos: new THREE.Vector3((x - cols/2) * spacing, (rows/2 - y) * spacing, 0),
+                pinned: y === 0 // Baris paling atas nempel biar gak jatuh semua
+            });
+        }
+    }
+
+    // Hubungkan antar partikel (Constraint "Benang")
+    for (let y = 0; y <= rows; y++) {
+        for (let x = 0; x <= cols; x++) {
+            if (x < cols) constraints.push([y * (cols + 1) + x, y * (cols + 1) + x + 1]);
+            if (y < rows) constraints.push([y * (cols + 1) + x, (y + 1) * (cols + 1) + x]);
+        }
+    }
+
+    // Visual Kain
+    const geometry = new THREE.BufferGeometry();
+    const material = new THREE.LineBasicMaterial({ vertexColors: true });
+    const lineMesh = new THREE.LineSegments(geometry, material);
+    scene.add(lineMesh);
+
+    // --- INTERAKSI POTONG (PISAU) ---
+    const mouse = new THREE.Vector2();
+    const prevMouse = new THREE.Vector2();
+    let canCut = false;
+
+    const handleInput = (x, y) => {
+        prevMouse.copy(mouse);
+        mouse.x = (x / window.innerWidth) * 2 - 1;
+        mouse.y = -(y / window.innerHeight) * 2 + 1;
+
+        if (!canCut) { canCut = true; return; }
+
+        const raycaster = new THREE.Raycaster();
+        raycaster.setFromCamera(mouse, camera);
+        const pMouse = new THREE.Vector3().copy(raycaster.ray.at(5, new THREE.Vector3()));
+        
+        // Cek setiap benang, kalau dilewati mouse, HAPUS!
+        for (let i = constraints.length - 1; i >= 0; i--) {
+            const p1 = particles[constraints[i][0]].pos;
+            const p2 = particles[constraints[i][1]].pos;
+            const mid = new THREE.Vector3().addVectors(p1, p2).multiplyScalar(0.5);
+            
+            if (mid.distanceTo(pMouse) < 0.2) {
+                constraints.splice(i, 1);
+            }
+        }
+    };
+
+    window.addEventListener('mousemove', (e) => handleInput(e.clientX, e.clientY));
+    window.addEventListener('touchmove', (e) => handleInput(e.touches[0].clientX, e.touches[0].clientY));
+
+    // --- LOOP ---
+    function animate() {
+        requestAnimationFrame(animate);
+
+        // Simulasi Fisika
+        particles.forEach(p => {
+            if (!p.pinned) {
+                const vel = new THREE.Vector3().subVectors(p.pos, p.oldPos).multiplyScalar(0.95);
+                p.oldPos.copy(p.pos);
+                p.pos.add(vel);
+                p.pos.y -= 0.003; // Gravitasi
+            }
+        });
+
+        for (let i = 0; i < 5; i++) {
+            constraints.forEach(c => {
+                const p1 = particles[c[0]];
+                const p2 = particles[c[1]];
+                const diff = new THREE.Vector3().subVectors(p2.pos, p1.pos);
+                const dist = diff.length();
+                const error = (dist - spacing) / dist;
+                const correction = diff.multiplyScalar(error * 0.5);
+                if (!p1.pinned) p1.pos.add(correction);
+                if (!p2.pinned) p2.pos.sub(correction);
+            });
+        }
+
+        // Update Tampilan
+        const coords = [];
+        const colors = [];
+        constraints.forEach(c => {
+            const p1 = particles[c[0]];
+            const p2 = particles[c[1]];
+            coords.push(p1.pos.x, p1.pos.y, p1.pos.z, p2.pos.x, p2.pos.y, p2.pos.z);
+            
+            const color = new THREE.Color().setHSL((p1.pos.x + 2) / 4, 0.8, 0.5);
+            colors.push(color.r, color.g, color.b, color.r, color.g, color.b);
+        });
+
+        geometry.setAttribute('position', new THREE.Float32BufferAttribute(coords, 3));
+        geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+        geometry.attributes.position.needsUpdate = true;
+
+        renderer.render(scene, camera);
+    }
+
+    animate();
+</script>
+</body>
+</html>
